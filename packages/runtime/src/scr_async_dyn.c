@@ -1607,28 +1607,34 @@ static ScrArrOps scr_dyn_arr_ops = { scr_dyn_retain_v, scr_dyn_release_v, scr_dy
  * promises adopt through scr_promise_resolve_dyn (its job then
  * reaction), further thenables queue another job, everything else
  * fulfills. */
-typedef struct {
-  size_t rc;
-  bool called;
-  ScrPromise *promise;
-  ScrDyn *reader;   /* the then reader for further thenables (+1, or NULL) */
-  ScrDyn *thenable; /* +1 until the job runs */
-  ScrDyn *then;     /* +1 until the job runs */
-} ScrDynThenState;
+/* The resolving functions share their state as captured boxes the cycle
+ * collector walks, so a cycle through a resolve function (a program object
+ * holding it, the promise settled with that object) is collected:
+ *   caps[0]  the promise to resolve (traced),
+ *   caps[1]  the shared already-called flag,
+ *   caps[2]  the then reader for further thenables (traced; NULL without one).
+ * The thenable job adds caps[3] the thenable and caps[4] its `then`
+ * (both traced); the resolving functions do not capture those. */
+enum { SCR_DYN_RESOLVING_CAPS = 3, SCR_DYN_THENABLE_JOB_CAPS = 5 };
 
-static void *scr_dyn_then_state_retain_v(void *p) {
-  ((ScrDynThenState *)p)->rc++;
-  return p;
+static ScrBox *scr_dyn_traced_dyn_box(const ScrDyn *value) {
+  ScrBox *box = scr_box_new_obj(scr_dyn_retain_v, scr_dyn_release_v, scr_dyn_trace_v);
+  scr_box_set_ref(box, scr_dyn_retain((ScrDyn *)value));
+  return box;
 }
 
-static void scr_dyn_then_state_release_v(void *p) {
-  ScrDynThenState *state = p;
-  if (--state->rc > 0) return;
-  scr_promise_release(state->promise);
-  scr_dyn_release(state->reader);
-  scr_dyn_release(state->thenable);
-  scr_dyn_release(state->then);
-  free(state);
+/* Fills state[0..2] with fresh boxes (+1 each) for `promise` and `reader`
+ * (both borrowed) and an unset called flag. */
+static void scr_dyn_resolving_state_init(ScrBox **state, ScrPromise *promise, const ScrDyn *reader) {
+  state[0] = scr_box_new_obj(scr_promise_retain_v, scr_promise_release_v, scr_promise_trace_v);
+  scr_box_set_ref(state[0], scr_promise_retain(promise));
+  state[1] = scr_box_new(SCR_BOX_BOOL);
+  state[2] = reader ? scr_dyn_traced_dyn_box(reader) : NULL;
+}
+
+/* The reader in caps[2]: +1, or NULL. */
+static ScrDyn *scr_dyn_resolving_reader(ScrClosure *closure) {
+  return closure->caps[2] ? scr_box_get_ref(closure->caps[2]) : NULL;
 }
 
 static void scr_dyn_thenable_schedule(ScrPromise *target, const ScrDyn *thenable, const ScrDyn *then,
@@ -1685,75 +1691,78 @@ __attribute__((always_inline)) static inline void scr_dyn_resolve_value(ScrPromi
   scr_dyn_release(then);
 }
 
-/* The job and both resolving functions share one box holding the state;
- * box reads (scr_box_get_ref) answer +1 references. */
+/* The job and both resolving functions share the boxes of caps[0..2]; box
+ * reads (scr_box_get_ref) answer +1 references. */
 static ScrDyn *scr_dyn_then_resolve_call(ScrClosure *cb, ScrDyn *const *args, size_t argc) {
-  ScrDynThenState *state = scr_box_get_ref(cb->caps[0]);
-  if (!state->called) {
-    state->called = true;
-    scr_dyn_resolve_value(state->promise, argc ? args[0] : scr_dyn_undefined(), state->reader);
+  if (!scr_box_get_bool(cb->caps[1])) {
+    scr_box_set_bool(cb->caps[1], true);
+    ScrPromise *promise = scr_box_get_ref(cb->caps[0]);
+    ScrDyn *reader = scr_dyn_resolving_reader(cb);
+    scr_dyn_resolve_value(promise, argc ? args[0] : scr_dyn_undefined(), reader);
+    scr_dyn_release(reader);
+    scr_promise_release(promise);
   }
-  scr_dyn_then_state_release_v(state);
   return scr_dyn_retain(scr_dyn_undefined());
 }
 
 static ScrDyn *scr_dyn_then_reject_call(ScrClosure *cb, ScrDyn *const *args, size_t argc) {
-  ScrDynThenState *state = scr_box_get_ref(cb->caps[0]);
-  if (!state->called) {
-    state->called = true;
+  if (!scr_box_get_bool(cb->caps[1])) {
+    scr_box_set_bool(cb->caps[1], true);
+    ScrPromise *promise = scr_box_get_ref(cb->caps[0]);
     scr_dyn_throw(scr_dyn_retain(argc ? args[0] : scr_dyn_undefined()));
-    scr_promise_reject_pending(state->promise);
+    scr_promise_reject_pending(promise);
+    scr_promise_release(promise);
   }
-  scr_dyn_then_state_release_v(state);
   return scr_dyn_retain(scr_dyn_undefined());
 }
 
-static ScrDyn *scr_dyn_then_function(ScrBox *box, ScrDynThunk thunk) {
-  ScrClosure *closure = scr_closure_new((void *)thunk, 1);
-  closure->caps[0] = scr_box_retain(box);
+/* A resolving function capturing the shared boxes state[0..2] (borrowed). */
+static ScrDyn *scr_dyn_then_function(ScrBox *const *state, ScrDynThunk thunk) {
+  ScrClosure *closure = scr_closure_new((void *)thunk, SCR_DYN_RESOLVING_CAPS);
+  for (size_t i = 0; i < SCR_DYN_RESOLVING_CAPS; i++)
+    closure->caps[i] = state[i] ? scr_box_retain(state[i]) : NULL;
   return scr_dyn_new_func(closure, thunk, 1, "(value)", "");
 }
 
-static void scr_dyn_thenable_job(ScrClosure *job) {
-  ScrDynThenState *state = scr_box_get_ref(job->caps[0]);
-  ScrDyn *thenable = state->thenable;
-  ScrDyn *then = state->then;
-  state->thenable = state->then = NULL; /* the references move here */
+/* Calls `fn` with `this_value` and a fresh resolving pair over state[0..2];
+ * a throw before either function ran rejects. */
+static void scr_dyn_call_with_resolving(ScrBox *const *state, const ScrDyn *fn, ScrDyn *this_value,
+                                        const char *what) {
   ScrDyn *args[2] = {
-    scr_dyn_then_function(job->caps[0], scr_dyn_then_resolve_call),
-    scr_dyn_then_function(job->caps[0], scr_dyn_then_reject_call),
+    scr_dyn_then_function(state, scr_dyn_then_resolve_call),
+    scr_dyn_then_function(state, scr_dyn_then_reject_call),
   };
-  scr_dyn_this_push_dyn(thenable);
-  ScrDyn *result = scr_dyn_call(then, args, 2, "then");
+  scr_dyn_this_push_dyn(this_value);
+  ScrDyn *result = scr_dyn_call(fn, args, 2, what);
   scr_dyn_this_pop();
   if (result) {
     scr_dyn_release(result);
-  } else if (!state->called) {
-    state->called = true;
-    scr_promise_reject_pending(state->promise);
+  } else if (!scr_box_get_bool(state[1])) {
+    scr_box_set_bool(state[1], true);
+    ScrPromise *promise = scr_box_get_ref(state[0]);
+    scr_promise_reject_pending(promise);
+    scr_promise_release(promise);
   } else {
     scr_exc_clear();
   }
   scr_dyn_release(args[0]);
   scr_dyn_release(args[1]);
+}
+
+static void scr_dyn_thenable_job(ScrClosure *job) {
+  ScrDyn *thenable = scr_box_get_ref(job->caps[3]);
+  ScrDyn *then = scr_box_get_ref(job->caps[4]);
+  scr_dyn_call_with_resolving(job->caps, then, thenable, "then");
   scr_dyn_release(then);
   scr_dyn_release(thenable);
-  scr_dyn_then_state_release_v(state);
 }
 
 static void scr_dyn_thenable_schedule(ScrPromise *target, const ScrDyn *thenable, const ScrDyn *then,
                                       const ScrDyn *reader) {
-  ScrDynThenState *state = malloc(sizeof *state);
-  if (!state) scr_ad_oom();
-  state->rc = 1;
-  state->called = false;
-  state->promise = scr_promise_retain(target);
-  state->reader = reader ? scr_dyn_retain((ScrDyn *)reader) : NULL;
-  state->thenable = scr_dyn_retain((ScrDyn *)thenable);
-  state->then = scr_dyn_retain((ScrDyn *)then);
-  ScrClosure *job = scr_closure_new((void *)&scr_dyn_thenable_job, 1);
-  job->caps[0] = scr_box_new_obj(scr_dyn_then_state_retain_v, scr_dyn_then_state_release_v, NULL);
-  scr_box_set_ref(job->caps[0], state); /* the creation reference moves in */
+  ScrClosure *job = scr_closure_new((void *)&scr_dyn_thenable_job, SCR_DYN_THENABLE_JOB_CAPS);
+  scr_dyn_resolving_state_init(job->caps, target, reader);
+  job->caps[3] = scr_dyn_traced_dyn_box(thenable);
+  job->caps[4] = scr_dyn_traced_dyn_box(then);
   scr_queue_microtask(job);
 }
 
@@ -1783,6 +1792,18 @@ static ScrPromise *scr_dyn_promise_entry(ScrCombine *c, const ScrDyn *value, con
 
 ScrPromise *scr_dyn_promise_resolve(const ScrDyn *value, const ScrDyn *reader) {
   return scr_dyn_promise_entry(NULL, value, reader);
+}
+
+/* Dynamic executors need resolution rather than ref fulfillment. The
+ * resolving functions share their first-call state even while adoption is
+ * pending, so a later reject or executor throw cannot replace it. */
+ScrPromise *scr_dyn_promise_new(const ScrDyn *executor, const ScrDyn *reader) {
+  ScrPromise *promise = scr_promise_new();
+  ScrBox *state[SCR_DYN_RESOLVING_CAPS];
+  scr_dyn_resolving_state_init(state, promise, reader);
+  scr_dyn_call_with_resolving(state, executor, scr_dyn_undefined(), "Promise executor");
+  for (size_t i = 0; i < SCR_DYN_RESOLVING_CAPS; i++) scr_box_release(state[i]);
+  return promise;
 }
 
 void scr_dyn_promise_resolve_with(ScrPromise *target, ScrDyn *value) {
