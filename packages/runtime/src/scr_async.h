@@ -199,6 +199,10 @@ void scr_promise_resolve_dyn(ScrPromise *destination, ScrDyn *value);
 ScrClosure *scr_make_resolve_dyn(ScrPromise *p, ScrClosure *reject);
 void scr_promise_run_executor_dyn(ScrPromise *p, ScrClosure *exec, ScrClosure *resolve,
                                   ScrClosure *reject);
+/* Binds an undefined `this` around a Promise executor call unless the
+ * closure is receiver-free (scr_async.c); true when the caller must pop the
+ * binding (scr_dyn_this_pop) after the call. */
+bool scr_promise_executor_bind_receiver(const ScrClosure *exec);
 /* The same for a typed promise: its resolve closure given a promise where
  * the static type of the value has a promise arm, and the reject closure
  * that ends with it (scr_async_dyn.c). */

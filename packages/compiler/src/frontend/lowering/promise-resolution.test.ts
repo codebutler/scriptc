@@ -21,9 +21,11 @@ async function emit(source: string): Promise<string> {
 }
 
 /** The calls that build a resolve function that runs the promise resolution
- * procedure. */
+ * procedure: a `new Promise` runs its executor with dynamic resolving
+ * functions (scr_dyn_promise_new), and Promise.withResolvers builds one
+ * (scr_make_resolve_dyn). */
 function resolvingCalls(llvm: string): number {
-  return llvm.match(/call ptr @scr_make_resolve_dyn\(/g)?.length ?? 0;
+  return llvm.match(/call ptr @(?:scr_dyn_promise_new|scr_make_resolve_dyn)\(/g)?.length ?? 0;
 }
 
 const prelude = `

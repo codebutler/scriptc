@@ -26,4 +26,8 @@ export const dynNeverThrow: readonly IrLibFn[] = [
   // A count and a table lookup by the wrapped instance's address.
   "dyn.prototypesReplaced",
   "dyn.prototypeReplaced",
+  // scr_dyn_promise_new runs the executor; its throw, and a throw while a
+  // resolving function reads a thenable's `then`, reject the promise, and a
+  // throw after either function ran is cleared.
+  "dyn.promiseNew",
 ];

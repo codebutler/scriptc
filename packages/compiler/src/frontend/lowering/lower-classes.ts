@@ -1,3 +1,4 @@
+import { thenReader } from "./checked-promise-all.js";
 import {
   privateAncestorMember,
   privateInstanceMethod,
@@ -14527,13 +14528,23 @@ export function lowerNew(lowerer: Lowerer, expr: ts.NewExpression): IrExpr {
       }
       // The resolve function of a promise of a checked-dynamic value runs
       // the promise resolution procedure unless the static types prove
-      // that every value it is given fulfils plainly.
+      // that every value it is given fulfils plainly: the executor runs as
+      // a dynamic function whose resolving functions adopt a promise or a
+      // thenable (read through the compiled `then` reader) and share one
+      // first-call flag while that adoption is pending.
       if (
         type.inner.kind === "dyn" &&
         executor.type.params.length > 0 &&
         !executorResolvesPlainly(lowerer, args[0]!)
-      )
-        return { kind: "newPromise", executor, resolves: true, type, loc };
+      ) {
+        return {
+          kind: "libCall",
+          fn: "dyn.promiseNew",
+          args: [lowerer.coerceToExpected(executor, DYN), thenReader(lowerer, loc)],
+          type,
+          loc,
+        };
+      }
       // A typed promise whose resolve function adopts a promise arm: both
       // resolving functions end with the adoption.
       if (adopting !== null && executor.type.params.length > 0)

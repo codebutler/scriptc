@@ -8282,19 +8282,36 @@ static void scr_executor_check_throw(ScrPromise *p) {
   }
 }
 
+/* The Promise constructor calls its executor with `this` undefined. An
+ * executor that may read the ambient receiver (one the compiler did not mark
+ * SCR_CLOSURE_KIND_RECEIVER_FREE) runs inside an undefined binding, so it
+ * does not see the receiver of an enclosing call: a promise built inside a
+ * thenable's `then` would otherwise read the thenable as `this`, as compiled
+ * indirect calls already avoid by the same bracket. True when a binding was
+ * pushed; the caller pops it after the call. */
+bool scr_promise_executor_bind_receiver(const ScrClosure *exec) {
+  if (exec->function_kind & SCR_CLOSURE_KIND_RECEIVER_FREE) return false;
+  scr_dyn_this_push_dyn(NULL);
+  return true;
+}
+
 /* Runs a `new Promise(executor)` executor synchronously; an escaping throw
  * rejects the promise (JS-exact). Borrows `p` and `exec`; `resolve`
  * ownership moves INTO the executor call (compiled callees own and finally
  * release their params). */
 void scr_promise_run_executor(ScrPromise *p, ScrClosure *exec, ScrClosure *resolve) {
+  bool bound = scr_promise_executor_bind_receiver(exec);
   ((void (*)(ScrClosure *, ScrClosure *))exec->fn)(exec, resolve);
+  if (bound) scr_dyn_this_pop();
   scr_executor_check_throw(p);
 }
 
 /* Zero-param executor (`new Promise(() => {})`): nothing can ever resolve —
  * a deliberately-forever-pending promise. Borrows both. */
 void scr_promise_run_executor0(ScrPromise *p, ScrClosure *exec) {
+  bool bound = scr_promise_executor_bind_receiver(exec);
   ((void (*)(ScrClosure *))exec->fn)(exec);
+  if (bound) scr_dyn_this_pop();
   scr_executor_check_throw(p);
 }
 
@@ -8303,7 +8320,9 @@ void scr_promise_run_executor0(ScrPromise *p, ScrClosure *exec) {
  * the call. */
 void scr_promise_run_executor2(ScrPromise *p, ScrClosure *exec, ScrClosure *resolve,
                                 ScrClosure *reject) {
+  bool bound = scr_promise_executor_bind_receiver(exec);
   ((void (*)(ScrClosure *, ScrClosure *, ScrClosure *))exec->fn)(exec, resolve, reject);
+  if (bound) scr_dyn_this_pop();
   scr_executor_check_throw(p);
 }
 
