@@ -1586,29 +1586,21 @@ export function lowerPromiseStaticCall(
     }
     const value = lowerer.lowerExprExpecting(argNode, resultT.inner);
     // A checked-dynamic argument may itself hold a promise (a TypeScript
-    // async callback's result: `Promise.resolve(fn())`): Promise.resolve
-    // answers THAT promise — the same object, adopted — and wraps every
-    // other value. A TypeScript argument whose static type proves it plain
-    // (a string passed where `unknown` is expected) needs no test.
+    // async callback's result: `Promise.resolve(fn())`) or a thenable:
+    // Promise.resolve answers THAT promise — the same object — adopts the
+    // thenable, and wraps every other value, the procedure dynamic await
+    // uses. A TypeScript argument whose static type proves it plain (a
+    // string passed where `unknown` is expected) needs no test.
     if (
       value.type.kind === "dyn" &&
       resultT.inner.kind === "dyn" &&
       (isJsSourceFile(ts.getSourceFileOfNode(call)) ||
         mayResolveThroughThen(lowerer, lowerer.typeOf(argNode)))
     ) {
-      const local = lowerer.declareHiddenLocal("%resolveValue", DYN);
-      const ref: IrExpr = { kind: "varRef", localId: local.id, type: DYN, loc };
       return {
-        kind: "seqExpr",
-        stmts: [{ kind: "varDecl", localId: local.id, init: value, loc }],
-        result: {
-          kind: "ternary",
-          cond: { kind: "dynTest", test: "promise", value: ref, type: BOOL, loc },
-          then: { kind: "dynCheck", value: ref, type: resultT, loc },
-          else_: { kind: "intrinsic", name: "promise.resolve", args: [ref], type: resultT, loc },
-          type: resultT,
-          loc,
-        },
+        kind: "libCall",
+        fn: "dyn.promiseResolve",
+        args: [value, thenReader(lowerer, loc)],
         type: resultT,
         loc,
       };

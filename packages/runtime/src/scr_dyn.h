@@ -3033,6 +3033,9 @@ ScrPromise *scr_dyn_promise_any(const ScrDyn *entries, const ScrDyn *reader);
  * itself, a thenable adopts through its resolve job, a throwing `then`
  * read rejects, and any other value fulfills. +1. */
 ScrPromise *scr_dyn_promise_resolve(const ScrDyn *value, const ScrDyn *reader);
+/* Runs the borrowed dynamic executor synchronously with resolving functions
+ * sharing first-call state. reader dispatches typed thenable properties. +1. */
+ScrPromise *scr_dyn_promise_new(const ScrDyn *executor, const ScrDyn *reader);
 /* Resolves `target` with a dyn value (borrowed), as a promise's resolve
  * function does: a native promise adopts, a thenable adopts through its
  * resolve job, a throwing `then` read rejects, and any other value
@@ -3063,8 +3066,10 @@ bool scr_dyn_is_nullish(const ScrDyn *d);
  * fence) answers the innermost binding: the emitted libCall dyn.this.
  * With no binding the read answers the strict-mode undefined singleton,
  * exactly the old stance. The receiver survives into nested plain CALLS
- * made during the window (where Node would re-bind undefined) and does
- * NOT survive a resumed async body — both are documented divergences;
+ * made during the window (where Node would re-bind undefined; a Promise
+ * executor is not one of them: scr_promise_executor_bind_receiver binds
+ * undefined around it) and does NOT survive a resumed async body — both
+ * are documented divergences;
  * the payoff is that test/common's mustCall wrapper (`return
  * fn.apply(this, arguments)`) forwards the receiver without extra code. */
 void scr_dyn_this_push(void *h, ScrDynHandleTag tag); /* h BORROWED (the firing site holds it); NULL binds undefined */
