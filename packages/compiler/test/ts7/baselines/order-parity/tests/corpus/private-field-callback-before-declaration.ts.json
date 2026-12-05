@@ -1,0 +1,6 @@
+{
+ "order": [
+  "<repo>/tests/corpus/private-field-callback-before-declaration.ts"
+ ],
+ "diags": []
+}

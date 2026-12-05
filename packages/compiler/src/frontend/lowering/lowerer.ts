@@ -970,6 +970,7 @@ import {
   noteStrandedInstanceParameter,
 } from "./expressions/narrowing.js";
 import { guardPartialReads, partialAssertionFields } from "./partial-assertions.js";
+import { guardUninstalledPrivateFields } from "./private-install-guards.js";
 import { deletedPropertyNames, fixedFieldFamily } from "./js-class-fields.js";
 import { emptyArrayLiteralArm } from "./expressions/array-literals.js";
 import {
@@ -15584,6 +15585,9 @@ export class Lowerer {
       guardClassAttributeWrites(this, functions, census),
     );
     this.timedPass("guardPartialReads", () => guardPartialReads(this, functions));
+    this.timedPass("guardUninstalledPrivateFields", () =>
+      guardUninstalledPrivateFields(this, functions),
+    );
     this.timedPass("guardFrozenWrites", () => guardFrozenWrites(this, functions, census));
     this.timedPass("applyHandleProperties", () => applyHandleProperties(this, functions, census));
     this.timedPass("adoptIslandThenables", () => adoptIslandThenables(this, functions, census));

@@ -6,6 +6,8 @@ import { compile } from "../src/index.js";
 import { deserializeModule } from "../src/ir/serialize.js";
 import { validateModule } from "../src/ir/validate.js";
 
+/** Each case: its name, whether its callbacks provably run only after the
+ * private fields they read are installed, and the program. */
 const cases = [
   [
     "generic-owner-record",
@@ -118,7 +120,7 @@ const cases = [
     `function invoke(run:()=>number):number{return run();}class C{#owner={value:invoke(()=>this.#x)};#x=1;read(){return this.#owner.value;}}new C();`,
   ],
 ] as const;
-for (const [name, expected, source] of cases) {
+for (const [name, deferred, source] of cases) {
   test(`private retained callbacks ${name}`, async () => {
     const dir = mkdtempSync(join(tmpdir(), "scriptc-private-retained-"));
     try {
@@ -126,16 +128,18 @@ for (const [name, expected, source] of cases) {
         outPath = join(dir, "main.ir.json");
       writeFileSync(entry, source);
       const result = await compile(entry, { outputKind: "ir", outDir: dir, outPath });
-      expect(result.ok, result.ok ? "" : JSON.stringify(result.diagnostics)).toBe(expected);
-      if (result.ok)
-        expect(validateModule(deserializeModule(readFileSync(outPath, "utf8")))).toEqual([]);
-      else
-        expect(
-          result.diagnostics.some(
-            (d) =>
-              d.code === "SC1090" && d.message.includes("private instance fields accessed before"),
-          ),
-        ).toBe(true);
+      expect(result.ok, result.ok ? "" : JSON.stringify(result.diagnostics)).toBe(true);
+      if (!result.ok) return;
+      const mod = deserializeModule(readFileSync(outPath, "utf8"));
+      expect(validateModule(mod)).toEqual([]);
+      // A callback stored until after construction keeps the plain slot; one
+      // construction may run before the field's declaration installs it
+      // gives the field its installed word (private-install-guards.ts).
+      expect(
+        (mod.classes ?? []).some((cls) =>
+          cls.fields.some((field) => field.name.startsWith("%installed:")),
+        ),
+      ).toBe(!deferred);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

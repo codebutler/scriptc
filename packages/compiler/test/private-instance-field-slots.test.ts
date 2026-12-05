@@ -104,7 +104,86 @@ const positives = [
     "deferred initialization",
     `class Base { #value=1; base(){return this.#value;} } class Derived extends Base { #value!:number; constructor(){super();this.initialize();} initialize(){this.#value=5;} own(){return this.#value;} } const d=new Derived();console.log(d.base(),d.own());`,
   ],
+  [
+    "renamed optional before brand",
+    `class Base{#x=1;constructor(){this.hook();}hook(){}base(){return this.#x;}}class Derived extends Base{#other?:number;hook(){console.log(this.#other);}}new Derived();`,
+  ],
+  [
+    "renamed dynamic before brand",
+    `class Base{#x=1;constructor(){this.hook();}hook(){}base(){return this.#x;}}class Derived extends Base{#other:unknown=2;hook(){console.log(this.#other);}}new Derived();`,
+  ],
+  [
+    "before optional private declaration brand",
+    `class Base{#x=1;constructor(){this.hook();}hook(){}base(){return this.#x;}}class Derived extends Base{#x?:number;hook(){console.log(this.#x);}}new Derived();`,
+  ],
+  [
+    "before dynamic private declaration brand",
+    `class Base{#x=1;constructor(){this.hook();}hook(){}base(){return this.#x;}}class Derived extends Base{#x:unknown=2;hook(){console.log(this.#x);}}new Derived();`,
+  ],
+  [
+    "before deferred private declaration brand",
+    `class Base{#x=1;constructor(){this.hook();}hook(){}base(){return this.#x;}}class Derived extends Base{#x!:number;constructor(){super();this.#x=2;}hook(){console.log(this.#x);}}new Derived();`,
+  ],
+  [
+    "generic specialized before optional brand",
+    `class Base{constructor(){this.hook();}hook():void{}}class Derived<T> extends Base{#x?:T;hook():void{console.log(this.#x);}}new Derived<number>();`,
+  ],
+  [
+    "mixin before optional brand",
+    `type Ctor<T=object>=new(...args:any[])=>T;class Base{constructor(){this.hook();}hook():void{}}function Mixed<T extends Ctor<Base>>(B:T){return class extends B{#x?:number;hook():void{console.log(this.#x);}};}const Result=Mixed(Base);new Result();`,
+  ],
+  [
+    "mixin before dynamic brand",
+    `type Ctor<T=object>=new(...args:any[])=>T;class Base{constructor(){this.hook();}hook():void{}}function Mixed<T extends Ctor<Base>>(B:T){return class extends B{#x:unknown=2;hook():void{console.log(this.#x);}};}const Result=Mixed(Base);new Result();`,
+  ],
+  [
+    "repeated private before brand write",
+    `class Base{#x=1;constructor(){this.hook();}hook():void{}base(){return this.#x;}}class Derived extends Base{#x=2;hook():void{this.#x=3;}}new Derived();`,
+  ],
+  [
+    "renamed private before brand write",
+    `class Base{#x=1;constructor(){this.hook();}hook():void{}base(){return this.#x;}}class Derived extends Base{#other=2;hook():void{this.#other=3;}}new Derived();`,
+  ],
+  [
+    "private presence before declaration",
+    `class Base{#x=1;constructor(){this.hook();}hook():void{}}class Derived extends Base{#x=2;hook():void{console.log(#x in this);}}new Derived();`,
+  ],
+  [
+    "direct JS private presence before declaration",
+    `class C{#seen=#x in this;#x=1;read(){return this.#seen;}}console.log(new C().read());`,
+  ],
+  [
+    "parenthesized private before brand",
+    `class Base{constructor(){this.hook();}hook():void{}}class Derived extends Base{#x=2;hook():void{console.log((this).#x);}}new Derived();`,
+  ],
+  [
+    "asserted private before brand",
+    `class Base{constructor(){this.hook();}hook():void{}}class Derived extends Base{#x=2;hook():void{(this as Derived).#x=3;}}new Derived();`,
+  ],
+  [
+    "before private declaration brand",
+    `class Base{#x=1;constructor(){this.hook();}hook(){}base(){return this.#x;}}class Derived extends Base{#x=2;hook(){console.log(this.#x);}}new Derived();`,
+  ],
 ] as const;
+/** The positives whose private field construction reaches before its
+ * declaration installs it. */
+const INSTALLED: ReadonlySet<string> = new Set([
+  "renamed optional before brand",
+  "renamed dynamic before brand",
+  "before optional private declaration brand",
+  "before dynamic private declaration brand",
+  "before deferred private declaration brand",
+  "generic specialized before optional brand",
+  "mixin before optional brand",
+  "mixin before dynamic brand",
+  "repeated private before brand write",
+  "renamed private before brand write",
+  "private presence before declaration",
+  "direct JS private presence before declaration",
+  "parenthesized private before brand",
+  "asserted private before brand",
+  "before private declaration brand",
+]);
 for (const [name, source] of positives) {
   test(`private instance slots ${name}`, async () => {
     const dir = mkdtempSync(join(tmpdir(), "scriptc-private-slots-"));
@@ -118,6 +197,12 @@ for (const [name, source] of positives) {
       const mod = deserializeModule(readFileSync(outPath, "utf8"));
       expect(validateModule(mod)).toEqual([]);
       if (!mod.classes) throw new Error("private-field fixture has no class definitions");
+      // A private field construction can reach before its declaration
+      // installs it keeps an installed word (private-install-guards.ts);
+      // the others keep their plain slot alone.
+      expect(
+        mod.classes.some((cls) => cls.fields.some((f) => f.name.startsWith("%installed:"))),
+      ).toBe(INSTALLED.has(name));
       if (name === "distinct field slots") {
         const base = mod.classes.find((cls) => cls.jsName === "Base");
         const derived = mod.classes.find((cls) => cls.jsName === "Derived");
@@ -215,14 +300,6 @@ for (const [name, source] of [
     `class Base<T>{#x:T;constructor(x:T){this.#x=x;}base(){return this.#x;}}class Middle extends Base<number>{}class Derived extends Middle{#x=2;own(){return this.#x;}}console.log(new Derived(1).own());`,
   ],
   [
-    "renamed optional before brand",
-    `class Base{#x=1;constructor(){this.hook();}hook(){}base(){return this.#x;}}class Derived extends Base{#other?:number;hook(){console.log(this.#other);}}new Derived();`,
-  ],
-  [
-    "renamed dynamic before brand",
-    `class Base{#x=1;constructor(){this.hook();}hook(){}base(){return this.#x;}}class Derived extends Base{#other:unknown=2;hook(){console.log(this.#other);}}new Derived();`,
-  ],
-  [
     "generic union callable field",
     `class Box<T>{#callback:()=>T;constructor(value:T){this.#callback=()=>value;}static call(value:Box<number>|Box<string>):unknown{return value.#callback();}}const n=new Box(1);const s=new Box("s");console.log(Box.call(n),Box.call(s));`,
   ],
@@ -255,64 +332,12 @@ for (const [name, source] of [
     `function make(){class Base{#x=1;base(){return this.#x;}}class Derived extends Base{#x=2;own(){return this.#x;}}return new Derived().own();}console.log(make());`,
   ],
   [
-    "before optional private declaration brand",
-    `class Base{#x=1;constructor(){this.hook();}hook(){}base(){return this.#x;}}class Derived extends Base{#x?:number;hook(){console.log(this.#x);}}new Derived();`,
-  ],
-  [
-    "before dynamic private declaration brand",
-    `class Base{#x=1;constructor(){this.hook();}hook(){}base(){return this.#x;}}class Derived extends Base{#x:unknown=2;hook(){console.log(this.#x);}}new Derived();`,
-  ],
-  [
-    "before deferred private declaration brand",
-    `class Base{#x=1;constructor(){this.hook();}hook(){}base(){return this.#x;}}class Derived extends Base{#x!:number;constructor(){super();this.#x=2;}hook(){console.log(this.#x);}}new Derived();`,
-  ],
-  [
-    "generic specialized before optional brand",
-    `class Base{constructor(){this.hook();}hook():void{}}class Derived<T> extends Base{#x?:T;hook():void{console.log(this.#x);}}new Derived<number>();`,
-  ],
-  [
-    "mixin before optional brand",
-    `type Ctor<T=object>=new(...args:any[])=>T;class Base{constructor(){this.hook();}hook():void{}}function Mixed<T extends Ctor<Base>>(B:T){return class extends B{#x?:number;hook():void{console.log(this.#x);}};}const Result=Mixed(Base);new Result();`,
-  ],
-  [
-    "mixin before dynamic brand",
-    `type Ctor<T=object>=new(...args:any[])=>T;class Base{constructor(){this.hook();}hook():void{}}function Mixed<T extends Ctor<Base>>(B:T){return class extends B{#x:unknown=2;hook():void{console.log(this.#x);}};}const Result=Mixed(Base);new Result();`,
-  ],
-  [
-    "repeated private before brand write",
-    `class Base{#x=1;constructor(){this.hook();}hook():void{}base(){return this.#x;}}class Derived extends Base{#x=2;hook():void{this.#x=3;}}new Derived();`,
-  ],
-  [
-    "renamed private before brand write",
-    `class Base{#x=1;constructor(){this.hook();}hook():void{}base(){return this.#x;}}class Derived extends Base{#other=2;hook():void{this.#other=3;}}new Derived();`,
-  ],
-  [
     "direct JS initializer read before declaration",
     `class C{#y=this.#x;#x=1;read(){return this.#y;}}new C();`,
   ],
   [
     "direct JS initializer write before declaration",
     `class C{#y=(this.#x=3);#x=1;read(){return this.#y;}}new C();`,
-  ],
-  [
-    "private presence before declaration",
-    `class Base{#x=1;constructor(){this.hook();}hook():void{}}class Derived extends Base{#x=2;hook():void{console.log(#x in this);}}new Derived();`,
-  ],
-  [
-    "direct JS private presence before declaration",
-    `class C{#seen=#x in this;#x=1;read(){return this.#seen;}}console.log(new C().read());`,
-  ],
-  [
-    "parenthesized private before brand",
-    `class Base{constructor(){this.hook();}hook():void{}}class Derived extends Base{#x=2;hook():void{console.log((this).#x);}}new Derived();`,
-  ],
-  [
-    "asserted private before brand",
-    `class Base{constructor(){this.hook();}hook():void{}}class Derived extends Base{#x=2;hook():void{(this as Derived).#x=3;}}new Derived();`,
-  ],
-  [
-    "before private declaration brand",
-    `class Base{#x=1;constructor(){this.hook();}hook(){}base(){return this.#x;}}class Derived extends Base{#x=2;hook(){console.log(this.#x);}}new Derived();`,
   ],
 ] as const) {
   test(`private instance slots retain ${name} refusal`, async () => {
@@ -325,31 +350,8 @@ for (const [name, source] of [
         outDir: dir,
         outPath: join(dir, "main.ir.json"),
       });
-      if (name === "direct JS private presence before declaration") {
-        expect(result.ok).toBe(true);
-        if (result.ok) {
-          const mod = deserializeModule(readFileSync(join(dir, "main.ir.json"), "utf8"));
-          expect(validateModule(mod)).toEqual([]);
-          const fences: string[] = [];
-          for (const fn of mod.functions)
-            everyStmtList(fn.body, {
-              expr: () => true,
-              stmt: (stmt) => {
-                if (stmt.kind === "runtimeFence" && stmt.code === "SC1090")
-                  fences.push(stmt.message);
-                return true;
-              },
-            });
-          expect(
-            fences.some((message) =>
-              message.includes("private instance fields accessed before their declaration"),
-            ),
-          ).toBe(true);
-        }
-      } else {
-        expect(result.ok).toBe(false);
-        if (!result.ok) expect(result.diagnostics.map((d) => d.code)).toContain("SC1090");
-      }
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.diagnostics.map((d) => d.code)).toContain("SC1090");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
