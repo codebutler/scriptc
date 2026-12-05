@@ -173,6 +173,7 @@ import { islandValueOrigin } from "../node-api-import.js";
 import { nativeSubclassOfIslandDiag } from "../../diagnostics/diagnostic.js";
 import { isForeignType, isIslandSubclassDecl } from "../../node-islands/boundary.js";
 import { declarationGroupKey } from "./type-failure.js";
+import { privateInstallGuardName, type PrivateInstallGuard } from "./private-install-guards.js";
 import {
   narrowOverrideArgument,
   overrideParameterNarrows,
@@ -986,6 +987,14 @@ export interface ClassInfo {
    * unassigned read throws the catchable TypeError instead of yielding
    * an undefined the declared type cannot hold (SEMANTICS.md). */
   deferredInitFields?: Set<string>;
+  /** OWN private fields that construction can touch before their
+   * declaration installs them (construction-reads.ts
+   * beforePrivateInitialization), by field name: each maps to its hidden
+   * installed word (privateInstallGuardName), 0 until the field's
+   * initializer has run and 1 after. Reads, writes and `#x in` of such a
+   * field consult the word (private-install-guards.ts), so an access before
+   * installation throws Node's TypeError instead of reading an empty slot. */
+  privateInstallGuards?: ReadonlyMap<string, PrivateInstallGuard>;
   /** True when construction may hand the instance to other code (a method
    * call, an argument, a callback, or a base constructor that does) — a
    * subclass's own fields can then be read before their assignment. */
@@ -5212,17 +5221,21 @@ export function collectClassShapeInner(
       }
       return earlyReads;
     };
+    // A private field construction can touch before its declaration
+    // installs it (a base constructor calling an override, a callback an
+    // earlier initializer hands out) gets an installed word: Node throws a
+    // TypeError for such an access and answers false for `#x in this`.
+    const privateInstallGuards = new Map<string, PrivateInstallGuard>();
     for (const f of fieldOrder) {
       if (
         f.declaration &&
         ts.isPrivateIdentifier(f.declaration.name) &&
         constructionFieldReads().beforePrivateInitialization(f.name)
-      )
-        lowerer.unsupported(
-          "SC1090",
-          f.declaration.name,
-          "private instance fields accessed before their declaration is initialized during construction",
-        );
+      ) {
+        const guard = privateInstallGuardName(f.name);
+        privateInstallGuards.set(f.name, { guard, sourceName: f.declaration.name.text });
+        fields.set(guard, F64);
+      }
     }
     for (const member of decl.members.nodes) {
       if (
@@ -5797,6 +5810,7 @@ export function collectClassShapeInner(
           ...fieldOrder
             .filter((f) => f.redeclared !== true)
             .map((f) => ({ name: f.name, type: f.type })),
+          ...[...privateInstallGuards.values()].map(({ guard }) => ({ name: guard, type: F64 })),
         ],
         ...(methods.size > 0 ? { methods: [...methods.keys()] } : {}),
         ...((): { prototypeNames?: string[] } => {
@@ -5823,6 +5837,7 @@ export function collectClassShapeInner(
       },
       fields,
       fieldOrder,
+      ...(privateInstallGuards.size > 0 ? { privateInstallGuards } : {}),
       ...(runtimeOptionalFields.size > 0 ? { runtimeOptionalFields } : {}),
       ...(erasedFields.size > 0 ? { erasedFields } : {}),
       methods,
@@ -11528,7 +11543,23 @@ export function fieldInitStmts(lowerer: Lowerer, info: ClassInfo, thisLocal: IrL
         loc,
       });
     }
-    if (!f.initializer) continue;
+    // The installed word of a field construction can touch early: set once
+    // the field is defined, after its initializer (which still sees it
+    // uninstalled) has run.
+    const installGuard = info.privateInstallGuards?.get(f.name);
+    const installed = (loc: SrcLoc): IrStmt => ({
+      kind: "fieldSet",
+      obj: { kind: "varRef", localId: thisLocal.id, type: thisType, loc },
+      className: info.def.name,
+      field: installGuard!.guard,
+      value: { kind: "numLit", value: 1, type: F64, loc },
+      define: true,
+      loc,
+    });
+    if (!f.initializer) {
+      if (installGuard && f.declaration) out.push(installed(locOf(f.declaration)));
+      continue;
+    }
     lowerer.countStatement(f.initializer, locOf(f.initializer).file);
     const diagsBefore = lowerer.diags.length;
     const sinkMark = lowerer.diagSinkMark();
@@ -11548,6 +11579,7 @@ export function fieldInitStmts(lowerer: Lowerer, info: ClassInfo, thisLocal: IrL
         define: true,
         loc: locOf(f.initializer),
       });
+      if (installGuard) out.push(installed(locOf(f.initializer)));
     } catch (e) {
       if (!(e instanceof PoisonError)) throw e;
       lowerer.countStatementFailed(f.initializer, locOf(f.initializer).file);

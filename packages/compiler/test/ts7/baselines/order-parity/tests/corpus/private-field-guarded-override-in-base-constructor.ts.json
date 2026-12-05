@@ -1,0 +1,6 @@
+{
+ "order": [
+  "<repo>/tests/corpus/private-field-guarded-override-in-base-constructor.ts"
+ ],
+ "diags": []
+}

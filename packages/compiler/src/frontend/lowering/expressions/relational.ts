@@ -10,6 +10,8 @@ import { boxedHandleReceiver } from "../handle-properties.js";
 import { lowerArrayClassInstanceOf } from "../builtins/array-classes.js";
 import { dateRootOf } from "../builtins/date-classes.js";
 import { keyedHelperName } from "../stable-names.js";
+import { privateMemberName } from "../private-field-names.js";
+import { privateInstalled } from "../private-install-guards.js";
 import { lowerWebStreamInstanceof } from "../builtins/web-streams-dyn.js";
 import * as ts from "../../ts7/adapter.js";
 import { builtinClassInstanceOfAny, builtinClassKind } from "../builtins/builtin-class-dyn.js";
@@ -1980,6 +1982,10 @@ function lowerPrivateIn(
   }
   const recv = lowerer.lowerExpr(expr.right);
   const declName = info.def.name;
+  // A field construction can touch before its declaration installs it
+  // (private-install-guards.ts): an instance at or below the declarer has
+  // the field once its installed word says so.
+  const installGuard = info.privateInstallGuards?.get(privateMemberName(lowerer, priv));
   // A UNION of class instances (`o: Counter | Helper` — the
   // discriminating use): every object arm answers membership STATICALLY
   // (at/below the declarer → true, disjoint subtree → false), so the
@@ -1987,6 +1993,12 @@ function lowerPrivateIn(
   // discrimination, brand form. An arm ABOVE the declarer answers per
   // VALUE (its slot can hold branded and unbranded instances), and
   // non-object arms have no brand story — both fence.
+  if (installGuard && (recv.type.kind !== "object" || recv.kind !== "varRef"))
+    lowerer.unsupported(
+      "SC1090",
+      expr,
+      `'${pname} in …' on a receiver other than a class-typed variable, where construction can reach '${pname}' before its declaration installs it`,
+    );
   if (recv.type.kind === "union") {
     const unionId = recv.type.unionId;
     const arms = lowerer.unions.get(unionId)?.arms ?? [];
@@ -2141,9 +2153,17 @@ function lowerPrivateIn(
     // The narrowing direction: the declarer strictly below the
     // receiver's static class — a strict subclass relation puts both in
     // a hierarchy, so the vtable interval test always exists.
+    if (installGuard)
+      lowerer.unsupported(
+        "SC1090",
+        expr,
+        `'${pname} in …' on a receiver typed above the declaring class, where construction can reach '${pname}' before its declaration installs it`,
+      );
     return { kind: "instanceOf", value: recv, className: declName, type: BOOL, loc };
   }
   const value = lhsName === declName || lowerer.isSubclassOf(lhsName, declName);
+  if (installGuard && value && recv.kind === "varRef")
+    return privateInstalled(recv, lhsName, installGuard, loc);
   if (recv.kind === "varRef") return { kind: "boolLit", value, type: BOOL, loc };
   lowerer.unsupported(
     "SC1090",
