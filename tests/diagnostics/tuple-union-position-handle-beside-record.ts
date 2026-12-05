@@ -1,7 +1,8 @@
 // A position of a union of tuples that holds a fetch handle in one arm reads as the
 // checked-dynamic value where it holds every other arm's element itself (corpus 9568). A record
-// would enter the checked-dynamic value as a copy, and a class instance has no place in it, so a
-// position that holds a handle beside either has no read.
+// would enter the checked-dynamic value as a copy, so a position that holds a handle beside it has
+// no read. A class instance beside a handle rides the checked-dynamic value by reference, but the
+// tuple position still has no common representation.
 class Pallet {
   crates = 4;
 }

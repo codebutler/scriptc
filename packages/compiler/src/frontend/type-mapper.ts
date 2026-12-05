@@ -8217,12 +8217,12 @@ function mapTypeInner(type: ts.Type, ctx: TypeMapperCtx): IrType | null {
       // (those enter as dyn data — the deep-copy stance, so identity and
       // mutation coupling with the source value end at the slot;
       // SEMANTICS.md). Arms with real typed representations whose
-      // semantics would DEGRADE under the collapse — class instances,
-      // Maps/Sets, functions (closure identity, `x === String`
-      // narrowing), promises, regexes, generators, handles — keep their
-      // existing union homes and fences below. URL is the
-      // exception: its handle boxes by reference and keeps every member,
-      // so it collapses too (dynSubsumableUnionArm). A pending recursive
+      // semantics would DEGRADE under the collapse — Maps/Sets, functions
+      // (closure identity, `x === String` narrowing), promises, regexes,
+      // generators, handles — keep their existing union homes and fences
+      // below. URL and class instances are the exceptions: they box by
+      // reference and keep every member, so they collapse too
+      // (dynSubsumableUnionArm). A pending recursive
       // placeholder cannot collapse (back-references already hold the
       // union id); the degenerate recursive spelling keeps its fence.
       if (
@@ -12589,7 +12589,8 @@ function recursiveBufferValue(
  * records and arrays qualify exactly when the dynFrom conversion can
  * build them (canConvertToDyn — JSON-safe data plus bytes-bearing
  * composites), entering as dyn data under the documented deep-copy
- * stance. Everything else — class instances, Maps/Sets, functions
+ * stance; class instances enter by reference (typed references keep
+ * identity, brand and dispatch). Everything else — Maps/Sets, functions
  * (closure identity and `x === String` narrowing live in the typed union
  * machinery), promises, regexes, generators, handles, nested unions —
  * would DEGRADE (identity, methods, dispatch) riding dyn, so those arms
@@ -12610,6 +12611,15 @@ function dynSubsumableUnionArm(arm: IrType, ctx: TypeMapperCtx): boolean {
     // `string | URL | Request`, fetch's own input type under @types/node.
     case "url":
       return true;
+    // A class instance boxes BY REFERENCE too (a typed reference,
+    // isDynTypedRefType): the checked-dynamic value is the instance itself,
+    // so `===` keeps its identity, `instanceof` and `#x in` answer from its
+    // class, its methods dispatch on the instance (private members through
+    // the brand-checked helpers), and a checked extraction gives the typed
+    // instance back. `Config | Document`, where the configuration record
+    // already rides the checked-dynamic representation.
+    case "object":
+      return isDynTypedRefType(arm);
     // A function the checked-dynamic tree can box (each parameter checks
     // in, the result converts out) is held by reference there, and
     // `typeof x === "function"` narrows it back out: `Progress | AbortSignal`
