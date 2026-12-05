@@ -193,6 +193,11 @@ function privateFieldCalls(fn: IrFunction): (IrExpr & { kind: "dynCall" })[] {
   );
 }
 
+/** The field `#load` is stored under: a private name is keyed by its
+ * declaration (private-field-names.ts), so a derived class's namesake is
+ * another field. */
+const PRIVATE_LOAD = /^#private:#load\.[0-9a-f]+$/;
+
 const PRIVATE_FIELD_CALL = `class Reader {
   #load = (key) => this.label + key;
   #twice(text) {
@@ -226,7 +231,7 @@ describe("a private field's function in call position", () => {
     const call = calls[0]!;
     // The callee is the field's value, read off the instance.
     expect(call.callee.kind).toBe("fieldGet");
-    expect(call.callee.kind === "fieldGet" ? call.callee.field : null).toBe("#load");
+    expect(call.callee.kind === "fieldGet" ? call.callee.field : null).toMatch(PRIVATE_LOAD);
     expect(call.callee.kind === "fieldGet" ? call.callee.obj.type.kind : null).toBe("object");
     // The instance is the receiver after the private name's brand check: a
     // value that is no instance throws there, as under Node.
@@ -258,7 +263,7 @@ describe("a private field's function in call position", () => {
     expect(typed).toHaveLength(1);
     const call = privateFieldCalls(typed[0]!)[0]!;
     expect(call.callee.kind).toBe("fieldGet");
-    expect(call.callee.kind === "fieldGet" ? call.callee.field : null).toBe("#load");
+    expect(call.callee.kind === "fieldGet" ? call.callee.field : null).toMatch(PRIVATE_LOAD);
     // No brand check: the receiver's type is the class.
     expect(
       expressions(typed[0]!).some((e) => e.kind === "call" && e.callee.startsWith("%private.")),
