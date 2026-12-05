@@ -1,0 +1,6 @@
+{
+ "order": [
+  "<repo>/tests/corpus/union-error-and-generic-class-arms-beside-checked-dynamic.ts"
+ ],
+ "diags": []
+}
